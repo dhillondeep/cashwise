@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react';
-import { Trash2, Edit2, X, Check, FileUp, Plus, MoreHorizontal, Pencil } from 'lucide-react';
+import { useState, useMemo, useCallback } from 'react';
+import { Trash2, Edit2, X, Check, FileUp, Plus, MoreHorizontal, Pencil, Search, SlidersHorizontal, ChevronDown } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import type { Transaction, TransactionType, PaymentMethod } from '../../types';
@@ -8,10 +8,36 @@ import { getToday } from '../../utils/dateUtils';
 import { PDFImport } from '../import/PDFImport';
 import { TagInput } from '../common/TagInput';
 
+// Filter state interface
+interface TransactionFilters {
+  searchTerm: string;
+  dateFrom: string;
+  dateTo: string;
+  amountMin: string;
+  amountMax: string;
+  categories: string[];
+  tags: string[];
+  type: 'all' | TransactionType;
+  account: string;
+}
+
+const initialFilters: TransactionFilters = {
+  searchTerm: '',
+  dateFrom: '',
+  dateTo: '',
+  amountMin: '',
+  amountMax: '',
+  categories: [],
+  tags: [],
+  type: 'all',
+  account: '',
+};
+
 export function TransactionList() {
   const { state, dispatch } = useFinance();
   const { currencySymbol } = state.settings;
-  const [filter, setFilter] = useState<'all' | TransactionType>('all');
+  const [filters, setFilters] = useState<TransactionFilters>(initialFilters);
+  const [showFilters, setShowFilters] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [showBulkAdd, setShowBulkAdd] = useState(false);
@@ -20,15 +46,93 @@ export function TransactionList() {
   const [bulkEditMode, setBulkEditMode] = useState(false);
   const [showBulkEditModal, setShowBulkEditModal] = useState(false);
 
+  // Calculate active filter count
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (filters.searchTerm) count++;
+    if (filters.dateFrom || filters.dateTo) count++;
+    if (filters.amountMin || filters.amountMax) count++;
+    if (filters.categories.length > 0) count++;
+    if (filters.tags.length > 0) count++;
+    if (filters.type !== 'all') count++;
+    if (filters.account) count++;
+    return count;
+  }, [filters]);
+
+  // Filter transactions
   const filtered = useMemo(() => {
     let transactions = [...state.transactions];
-    if (filter !== 'all') {
-      transactions = transactions.filter((t) => t.type === filter);
+
+    // Search term filter (description, category, tags)
+    if (filters.searchTerm) {
+      const term = filters.searchTerm.toLowerCase();
+      transactions = transactions.filter((t) => {
+        const descMatch = t.description?.toLowerCase().includes(term);
+        const catMatch = t.category?.toLowerCase().includes(term);
+        const tagMatch = t.tags?.some(tag => tag.toLowerCase().includes(term));
+        const accountMatch = t.account?.toLowerCase().includes(term);
+        return descMatch || catMatch || tagMatch || accountMatch;
+      });
     }
+
+    // Type filter
+    if (filters.type !== 'all') {
+      transactions = transactions.filter((t) => t.type === filters.type);
+    }
+
+    // Date range filter
+    if (filters.dateFrom) {
+      transactions = transactions.filter((t) => t.date >= filters.dateFrom);
+    }
+    if (filters.dateTo) {
+      transactions = transactions.filter((t) => t.date <= filters.dateTo);
+    }
+
+    // Amount range filter
+    if (filters.amountMin) {
+      const min = parseFloat(filters.amountMin);
+      if (!isNaN(min)) {
+        transactions = transactions.filter((t) => t.amount >= min);
+      }
+    }
+    if (filters.amountMax) {
+      const max = parseFloat(filters.amountMax);
+      if (!isNaN(max)) {
+        transactions = transactions.filter((t) => t.amount <= max);
+      }
+    }
+
+    // Categories filter
+    if (filters.categories.length > 0) {
+      transactions = transactions.filter((t) => filters.categories.includes(t.category));
+    }
+
+    // Tags filter
+    if (filters.tags.length > 0) {
+      transactions = transactions.filter((t) =>
+        t.tags?.some(tag => filters.tags.includes(tag))
+      );
+    }
+
+    // Account filter
+    if (filters.account) {
+      transactions = transactions.filter((t) => t.account === filters.account);
+    }
+
     return transactions.sort(
       (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
     );
-  }, [state.transactions, filter]);
+  }, [state.transactions, filters]);
+
+  // For backwards compatibility with existing type toggle
+  const filter = filters.type;
+  const setFilter = useCallback((type: 'all' | TransactionType) => {
+    setFilters(prev => ({ ...prev, type }));
+  }, []);
+
+  const clearAllFilters = useCallback(() => {
+    setFilters(initialFilters);
+  }, []);
 
   const handleDelete = (id: string) => {
     if (confirm('Delete this transaction?')) {
@@ -72,24 +176,10 @@ export function TransactionList() {
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-semibold text-gray-900">Transactions</h2>
-        <div className="flex items-center gap-4">
-          <div className="flex gap-1 bg-gray-100 p-1 rounded-lg">
-            {(['all', 'income', 'expense'] as const).map((f) => (
-              <button
-                key={f}
-                onClick={() => setFilter(f)}
-                className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${
-                  filter === f
-                    ? 'bg-white text-gray-900 shadow-sm'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                {f.charAt(0).toUpperCase() + f.slice(1)}
-              </button>
-            ))}
-          </div>
+        <div className="flex items-center gap-2">
           {bulkEditMode ? (
             <>
               <span className="text-sm text-gray-600">
@@ -148,6 +238,187 @@ export function TransactionList() {
                 Add Transaction
               </button>
             </>
+          )}
+        </div>
+      </div>
+
+      {/* Search and Filters Bar */}
+      <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
+        {/* Search Row */}
+        <div className="flex items-center gap-3">
+          {/* Search Input */}
+          <div className="flex-1 relative">
+            <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              type="text"
+              value={filters.searchTerm}
+              onChange={(e) => setFilters(prev => ({ ...prev, searchTerm: e.target.value }))}
+              placeholder="Search transactions..."
+              className="w-full pl-10 pr-10 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            {filters.searchTerm && (
+              <button
+                onClick={() => setFilters(prev => ({ ...prev, searchTerm: '' }))}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
+
+          {/* Type Toggle */}
+          <div className="flex gap-1 bg-gray-100 p-1 rounded-lg">
+            {(['all', 'income', 'expense'] as const).map((f) => (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                  filter === f
+                    ? 'bg-white text-gray-900 shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                {f.charAt(0).toUpperCase() + f.slice(1)}
+              </button>
+            ))}
+          </div>
+
+          {/* Filters Toggle Button */}
+          <button
+            onClick={() => setShowFilters(!showFilters)}
+            className={`flex items-center gap-2 px-4 py-2 border rounded-lg text-sm font-medium transition-colors ${
+              activeFilterCount > 0
+                ? 'border-blue-200 bg-blue-50 text-blue-700'
+                : 'border-gray-200 text-gray-700 hover:bg-gray-50'
+            }`}
+          >
+            <SlidersHorizontal size={16} />
+            Filters
+            {activeFilterCount > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 bg-blue-600 text-white text-xs rounded-full">
+                {activeFilterCount}
+              </span>
+            )}
+            <ChevronDown size={16} className={`transition-transform ${showFilters ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
+
+        {/* Collapsible Filter Panel */}
+        {showFilters && (
+          <div className="pt-4 border-t border-gray-100 space-y-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              {/* Date Range */}
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Date From</label>
+                <input
+                  type="date"
+                  value={filters.dateFrom}
+                  onChange={(e) => setFilters(prev => ({ ...prev, dateFrom: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Date To</label>
+                <input
+                  type="date"
+                  value={filters.dateTo}
+                  onChange={(e) => setFilters(prev => ({ ...prev, dateTo: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {/* Amount Range */}
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Min Amount</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={filters.amountMin}
+                  onChange={(e) => setFilters(prev => ({ ...prev, amountMin: e.target.value }))}
+                  placeholder={`${currencySymbol}0`}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Max Amount</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={filters.amountMax}
+                  onChange={(e) => setFilters(prev => ({ ...prev, amountMax: e.target.value }))}
+                  placeholder={`${currencySymbol}∞`}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Categories Multi-select */}
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Categories</label>
+                <MultiSelect
+                  options={state.categories.map(c => ({ value: c.name, label: c.name, color: c.color }))}
+                  value={filters.categories}
+                  onChange={(categories) => setFilters(prev => ({ ...prev, categories }))}
+                  placeholder="All categories"
+                />
+              </div>
+
+              {/* Tags Multi-select */}
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Tags</label>
+                <MultiSelect
+                  options={(state.tags || []).map(t => ({ value: t.name, label: t.name, color: t.color }))}
+                  value={filters.tags}
+                  onChange={(tags) => setFilters(prev => ({ ...prev, tags }))}
+                  placeholder="All tags"
+                />
+              </div>
+
+              {/* Account */}
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Account</label>
+                <select
+                  value={filters.account}
+                  onChange={(e) => setFilters(prev => ({ ...prev, account: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">All accounts</option>
+                  {(state.accounts || []).map(a => (
+                    <option key={a.id} value={a.name}>{a.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Clear Filters */}
+            {activeFilterCount > 0 && (
+              <div className="flex justify-end">
+                <button
+                  onClick={clearAllFilters}
+                  className="text-sm text-gray-500 hover:text-gray-700"
+                >
+                  Clear all filters
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Results Count */}
+        <div className="flex items-center justify-between text-sm text-gray-500">
+          <span>
+            Showing {filtered.length} of {state.transactions.length} transactions
+          </span>
+          {activeFilterCount > 0 && !showFilters && (
+            <button
+              onClick={clearAllFilters}
+              className="text-blue-600 hover:text-blue-700"
+            >
+              Clear filters
+            </button>
           )}
         </div>
       </div>
@@ -316,6 +587,94 @@ export function TransactionList() {
           </table>
         )}
       </div>
+    </div>
+  );
+}
+
+// Multi-select dropdown component for categories/tags
+interface MultiSelectOption {
+  value: string;
+  label: string;
+  color?: string;
+}
+
+function MultiSelect({
+  options,
+  value,
+  onChange,
+  placeholder,
+}: {
+  options: MultiSelectOption[];
+  value: string[];
+  onChange: (value: string[]) => void;
+  placeholder: string;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+
+  const toggleOption = (optionValue: string) => {
+    if (value.includes(optionValue)) {
+      onChange(value.filter(v => v !== optionValue));
+    } else {
+      onChange([...value, optionValue]);
+    }
+  };
+
+  const selectedLabels = value
+    .map(v => options.find(o => o.value === v)?.label)
+    .filter(Boolean)
+    .join(', ');
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        className="w-full flex items-center justify-between px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+      >
+        <span className={value.length > 0 ? 'text-gray-900 truncate' : 'text-gray-400'}>
+          {value.length > 0 ? selectedLabels : placeholder}
+        </span>
+        <ChevronDown size={16} className={`text-gray-400 transition-transform flex-shrink-0 ml-2 ${isOpen ? 'rotate-180' : ''}`} />
+      </button>
+
+      {isOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-10"
+            onClick={() => setIsOpen(false)}
+          />
+          <div className="absolute z-20 top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+            {options.length === 0 ? (
+              <div className="px-3 py-2 text-sm text-gray-400">No options</div>
+            ) : (
+              options.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => toggleOption(option.value)}
+                  className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50 ${
+                    value.includes(option.value) ? 'bg-blue-50' : ''
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={value.includes(option.value)}
+                    onChange={() => {}}
+                    className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  {option.color && (
+                    <span
+                      className="w-3 h-3 rounded-full flex-shrink-0"
+                      style={{ backgroundColor: option.color }}
+                    />
+                  )}
+                  <span className="truncate">{option.label}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }
