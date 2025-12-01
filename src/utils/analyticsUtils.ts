@@ -590,22 +590,48 @@ export function calculateBudgetStatus(
   categories: Category[],
   dateRange: DateRange
 ): BudgetStatus {
-  const category = categories.find(c => c.id === budget.categoryId);
-  const categoryName = category?.name || budget.name;
+  // Get category names for this budget (support both legacy categoryId and new categoryIds)
+  const categoryIds = budget.categoryIds || (budget.categoryId ? [budget.categoryId] : []);
+  const categoryNames = categoryIds.map(id => {
+    const cat = categories.find(c => c.id === id);
+    return cat?.name;
+  }).filter(Boolean) as string[];
+  
+  const categoryName = categoryNames.length > 0 
+    ? (categoryNames.length <= 2 ? categoryNames.join(', ') : `${categoryNames.slice(0, 2).join(', ')} +${categoryNames.length - 2}`)
+    : budget.name;
 
-  // Filter transactions for this budget's category within the date range
+  // Filter transactions for this budget within the date range
   const relevantTransactions = transactions.filter(t => {
     if (t.type !== 'expense') return false;
-    if (budget.categoryId && t.category !== categoryName) return false;
     const txDate = parseISO(t.date);
-    return isWithinInterval(txDate, { start: dateRange.start, end: dateRange.end });
+    if (!isWithinInterval(txDate, { start: dateRange.start, end: dateRange.end })) return false;
+    
+    // Category filter
+    if (categoryNames.length > 0 && !categoryNames.includes(t.category)) return false;
+    
+    // Tags filter
+    if (budget.tags && budget.tags.length > 0) {
+      const hasMatchingTag = t.tags.some(tag => 
+        budget.tags!.some(bt => bt.toLowerCase() === tag.toLowerCase())
+      );
+      if (!hasMatchingTag) return false;
+    }
+    
+    // Accounts filter
+    if (budget.accounts && budget.accounts.length > 0) {
+      if (!budget.accounts.includes(t.account)) return false;
+    }
+    
+    return true;
   });
 
   const spent = relevantTransactions.reduce((sum, t) => sum + t.amount, 0);
   const remaining = Math.max(0, budget.amount - spent);
   const percentUsed = budget.amount > 0 ? (spent / budget.amount) * 100 : 0;
   const isOverBudget = spent > budget.amount;
-  const isNearLimit = percentUsed >= 80 && !isOverBudget;
+  const alertThreshold = budget.alertThreshold || 80;
+  const isNearLimit = percentUsed >= alertThreshold && !isOverBudget;
 
   // Calculate days remaining in budget period
   const now = new Date();

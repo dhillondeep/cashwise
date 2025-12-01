@@ -59,9 +59,14 @@ export interface Budget {
   name: string;
   amount: number;
   period: BudgetPeriod;
-  categoryId?: string;
+  categoryId?: string;           // Legacy: single category (for backwards compat)
+  categoryIds?: string[];        // Multiple categories
+  tags?: string[];               // Filter by tags
+  accounts?: string[];           // Filter by accounts
   startDate: string;
   isActive: boolean;
+  rollover?: boolean;            // Carry unused budget to next period
+  alertThreshold?: number;       // Alert when % of budget reached (e.g., 80)
 }
 
 export interface Goal {
