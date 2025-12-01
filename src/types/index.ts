@@ -61,7 +61,8 @@ export interface Budget {
   period: BudgetPeriod;
   categoryId?: string;           // Legacy: single category (for backwards compat)
   categoryIds?: string[];        // Multiple categories
-  tags?: string[];               // Filter by tags
+  tags?: string[];               // Include only transactions with these tags
+  excludeTags?: string[];        // Exclude transactions with these tags
   accounts?: string[];           // Filter by accounts
   startDate: string;
   isActive: boolean;

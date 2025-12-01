@@ -41,12 +41,20 @@ export function BudgetManager() {
             if (!categoryNames.includes(t.category)) return false;
           }
 
-          // Tags filter
+          // Include Tags filter
           if (budget.tags && budget.tags.length > 0) {
             const hasMatchingTag = t.tags.some(tag => 
               budget.tags!.some(bt => bt.toLowerCase() === tag.toLowerCase())
             );
             if (!hasMatchingTag) return false;
+          }
+
+          // Exclude Tags filter
+          if (budget.excludeTags && budget.excludeTags.length > 0) {
+            const hasExcludedTag = t.tags.some(tag => 
+              budget.excludeTags!.some(et => et.toLowerCase() === tag.toLowerCase())
+            );
+            if (hasExcludedTag) return false;
           }
 
           // Accounts filter
@@ -262,8 +270,14 @@ export function BudgetManager() {
                       </div>
                       {budget.tags && budget.tags.length > 0 && (
                         <div>
-                          <p className="text-gray-500">Tags</p>
-                          <p className="font-medium text-gray-900">{budget.tags.join(', ')}</p>
+                          <p className="text-gray-500">Include Tags</p>
+                          <p className="font-medium text-blue-700">{budget.tags.map(t => `#${t}`).join(', ')}</p>
+                        </div>
+                      )}
+                      {budget.excludeTags && budget.excludeTags.length > 0 && (
+                        <div>
+                          <p className="text-gray-500">Exclude Tags</p>
+                          <p className="font-medium text-red-600">{budget.excludeTags.map(t => `#${t}`).join(', ')}</p>
                         </div>
                       )}
                       {budget.accounts && budget.accounts.length > 0 && (
@@ -306,11 +320,13 @@ function BudgetForm({ onClose, editingBudget }: BudgetFormProps) {
     editingBudget?.categoryIds || (editingBudget?.categoryId ? [editingBudget.categoryId] : [])
   );
   const [tags, setTags] = useState<string[]>(editingBudget?.tags || []);
+  const [excludeTags, setExcludeTags] = useState<string[]>(editingBudget?.excludeTags || []);
   const [accounts, setAccounts] = useState<string[]>(editingBudget?.accounts || []);
   const [alertThreshold, setAlertThreshold] = useState(editingBudget?.alertThreshold?.toString() || '80');
   const [rollover, setRollover] = useState(editingBudget?.rollover || false);
   const [showAdvanced, setShowAdvanced] = useState(
     (editingBudget?.tags && editingBudget.tags.length > 0) ||
+    (editingBudget?.excludeTags && editingBudget.excludeTags.length > 0) ||
     (editingBudget?.accounts && editingBudget.accounts.length > 0) ||
     editingBudget?.rollover ||
     false
@@ -341,7 +357,23 @@ function BudgetForm({ onClose, editingBudget }: BudgetFormProps) {
   };
 
   const handleTagToggle = (tag: string) => {
+    // If adding to include tags, remove from exclude tags
+    if (!tags.includes(tag)) {
+      setExcludeTags(prev => prev.filter(t => t !== tag));
+    }
     setTags(prev =>
+      prev.includes(tag)
+        ? prev.filter(t => t !== tag)
+        : [...prev, tag]
+    );
+  };
+
+  const handleExcludeTagToggle = (tag: string) => {
+    // If adding to exclude tags, remove from include tags
+    if (!excludeTags.includes(tag)) {
+      setTags(prev => prev.filter(t => t !== tag));
+    }
+    setExcludeTags(prev =>
       prev.includes(tag)
         ? prev.filter(t => t !== tag)
         : [...prev, tag]
@@ -367,6 +399,7 @@ function BudgetForm({ onClose, editingBudget }: BudgetFormProps) {
       period,
       categoryIds: categoryIds.length > 0 ? categoryIds : undefined,
       tags: tags.length > 0 ? tags : undefined,
+      excludeTags: excludeTags.length > 0 ? excludeTags : undefined,
       accounts: accounts.length > 0 ? accounts : undefined,
       startDate: editingBudget?.startDate || getToday(),
       isActive: true,
@@ -483,11 +516,11 @@ function BudgetForm({ onClose, editingBudget }: BudgetFormProps) {
 
       {showAdvanced && (
         <div className="space-y-4 pt-2 border-t border-gray-100">
-          {/* Tags */}
+          {/* Include Tags */}
           {uniqueTags.length > 0 && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Filter by Tags <span className="text-gray-400 font-normal">(optional)</span>
+                Include Tags <span className="text-gray-400 font-normal">(only count transactions with these tags)</span>
               </label>
               <div className="flex flex-wrap gap-2">
                 {uniqueTags.map((tag) => (
@@ -498,8 +531,39 @@ function BudgetForm({ onClose, editingBudget }: BudgetFormProps) {
                     className={`px-3 py-1.5 text-sm rounded-lg border transition-colors ${
                       tags.includes(tag)
                         ? 'bg-blue-100 border-blue-300 text-blue-700'
-                        : 'bg-gray-50 border-gray-200 text-gray-600 hover:border-gray-300'
+                        : excludeTags.includes(tag)
+                          ? 'bg-gray-100 border-gray-200 text-gray-400 line-through'
+                          : 'bg-gray-50 border-gray-200 text-gray-600 hover:border-gray-300'
                     }`}
+                    disabled={excludeTags.includes(tag)}
+                  >
+                    #{tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Exclude Tags */}
+          {uniqueTags.length > 0 && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Exclude Tags <span className="text-gray-400 font-normal">(ignore transactions with these tags)</span>
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {uniqueTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => handleExcludeTagToggle(tag)}
+                    className={`px-3 py-1.5 text-sm rounded-lg border transition-colors ${
+                      excludeTags.includes(tag)
+                        ? 'bg-red-100 border-red-300 text-red-700'
+                        : tags.includes(tag)
+                          ? 'bg-gray-100 border-gray-200 text-gray-400 line-through'
+                          : 'bg-gray-50 border-gray-200 text-gray-600 hover:border-gray-300'
+                    }`}
+                    disabled={tags.includes(tag)}
                   >
                     #{tag}
                   </button>

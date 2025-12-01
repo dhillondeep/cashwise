@@ -610,12 +610,20 @@ export function calculateBudgetStatus(
     // Category filter
     if (categoryNames.length > 0 && !categoryNames.includes(t.category)) return false;
     
-    // Tags filter
+    // Include Tags filter
     if (budget.tags && budget.tags.length > 0) {
       const hasMatchingTag = t.tags.some(tag => 
         budget.tags!.some(bt => bt.toLowerCase() === tag.toLowerCase())
       );
       if (!hasMatchingTag) return false;
+    }
+    
+    // Exclude Tags filter
+    if (budget.excludeTags && budget.excludeTags.length > 0) {
+      const hasExcludedTag = t.tags.some(tag => 
+        budget.excludeTags!.some(et => et.toLowerCase() === tag.toLowerCase())
+      );
+      if (hasExcludedTag) return false;
     }
     
     // Accounts filter
