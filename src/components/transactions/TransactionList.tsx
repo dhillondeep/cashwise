@@ -2,11 +2,13 @@ import { useState, useMemo, useCallback } from 'react';
 import { Trash2, Edit2, X, Check, FileUp, Plus, MoreHorizontal, Pencil, Search, SlidersHorizontal, ChevronDown } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import { formatCurrency, formatDate } from '../../utils/formatters';
-import type { Transaction, TransactionType, PaymentMethod } from '../../types';
+import type { Transaction, TransactionType, PaymentMethod, AIBulkEditResponse } from '../../types';
 import { nanoid } from 'nanoid';
 import { getToday } from '../../utils/dateUtils';
 import { PDFImport } from '../import/PDFImport';
 import { TagInput } from '../common/TagInput';
+import { AIBulkEditor } from './AIBulkEditor';
+import { AIBulkEditPreview } from './AIBulkEditPreview';
 
 // Filter state interface
 interface TransactionFilters {
@@ -45,6 +47,7 @@ export function TransactionList() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkEditMode, setBulkEditMode] = useState(false);
   const [showBulkEditModal, setShowBulkEditModal] = useState(false);
+  const [aiBulkEditResponse, setAIBulkEditResponse] = useState<AIBulkEditResponse | null>(null);
 
   // Calculate active filter count
   const activeFilterCount = useMemo(() => {
@@ -242,6 +245,9 @@ export function TransactionList() {
         </div>
       </div>
 
+      {/* AI Bulk Editor */}
+      <AIBulkEditor onPreviewChanges={setAIBulkEditResponse} />
+
       {/* Search and Filters Bar */}
       <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
         {/* Search Row */}
@@ -433,6 +439,14 @@ export function TransactionList() {
 
       {showPDFImport && (
         <PDFImport onClose={() => setShowPDFImport(false)} />
+      )}
+
+      {aiBulkEditResponse && (
+        <AIBulkEditPreview
+          response={aiBulkEditResponse}
+          onClose={() => setAIBulkEditResponse(null)}
+          onApply={() => setAIBulkEditResponse(null)}
+        />
       )}
 
       {showBulkEditModal && (

@@ -32,11 +32,11 @@ app.get('/health', (req, res) => {
 // Profile routes
 app.use('/api/profiles', profilesRouter);
 
+// AI routes with file upload (must be before dataRouter to avoid X-Profile-ID requirement)
+app.use('/api/ai', upload.single('pdf'), aiRouter);
+
 // Data routes (require X-Profile-ID header)
 app.use('/api', dataRouter);
-
-// AI routes with file upload
-app.use('/api/ai', upload.single('pdf'), aiRouter);
 
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, () => {

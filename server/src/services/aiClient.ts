@@ -464,7 +464,8 @@ async function callOpenAIText(
   modelId: string,
   apiKey: string,
   baseUrl: string | undefined,
-  prompt: string
+  prompt: string,
+  maxTokens: number = 4000
 ): Promise<string> {
   const client = new OpenAI({
     apiKey,
@@ -474,7 +475,7 @@ async function callOpenAIText(
   const response = await client.chat.completions.create({
     model: modelId,
     messages: [{ role: 'user', content: prompt }],
-    max_tokens: 4000,
+    max_tokens: maxTokens,
   });
 
   return response.choices[0]?.message?.content || '';
@@ -483,13 +484,14 @@ async function callOpenAIText(
 async function callAnthropicText(
   modelId: string,
   apiKey: string,
-  prompt: string
+  prompt: string,
+  maxTokens: number = 4000
 ): Promise<string> {
   const client = new Anthropic({ apiKey });
 
   const response = await client.messages.create({
     model: modelId,
-    max_tokens: 4000,
+    max_tokens: maxTokens,
     messages: [{ role: 'user', content: prompt }],
   });
 
@@ -500,14 +502,15 @@ async function callAnthropicText(
 async function callGeminiText(
   modelId: string,
   apiKey: string,
-  prompt: string
+  prompt: string,
+  maxTokens: number = 4000
 ): Promise<string> {
   const genAI = new GoogleGenAI({ apiKey });
 
   const response = await genAI.models.generateContent({
     model: modelId,
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    config: { maxOutputTokens: 4000 },
+    config: { maxOutputTokens: maxTokens },
   });
 
   return response.text || '';
@@ -663,6 +666,168 @@ export async function processQueryVisualization(options: QueryVisualizationOptio
     };
   } catch (error) {
     console.error('AI query visualization error:', error);
+    throw error;
+  }
+}
+
+// ============ AI Bulk Edit Functions ============
+
+interface SimplifiedTransaction {
+  id: string;
+  description: string;
+  amount: number;
+  category: string;
+  tags: string[];
+  date: string;
+  type: 'income' | 'expense';
+}
+
+interface BulkEditOptions {
+  provider: 'openai' | 'anthropic' | 'google' | 'custom';
+  modelId: string;
+  baseUrl?: string;
+  apiKey: string;
+  query: string;
+  transactions: SimplifiedTransaction[];
+  categories: string[];
+  tags: string[];
+}
+
+interface BulkEditChange {
+  transactionId: string;
+  changes: {
+    category?: string;
+    tags?: {
+      add?: string[];
+      remove?: string[];
+    };
+    description?: string;
+  };
+}
+
+interface BulkEditResponse {
+  message: string;
+  changes: BulkEditChange[];
+  newTagsToCreate?: string[];
+}
+
+function buildBulkEditPrompt(options: BulkEditOptions): string {
+  const { query, transactions, categories, tags } = options;
+
+  // Limit transactions to avoid token limits - but keep it high
+  const limitedTransactions = transactions.slice(0, 500);
+
+  // Create a compact representation to save tokens
+  const compactTransactions = limitedTransactions.map(t => ({
+    id: t.id,
+    desc: t.description,
+    amt: t.amount,
+    cat: t.category,
+    tags: t.tags,
+  }));
+
+  return `You are a transaction bulk-editing assistant. Your job is to find ALL transactions that match the user's criteria and apply the requested changes.
+
+TRANSACTIONS (${limitedTransactions.length} total):
+${JSON.stringify(compactTransactions)}
+
+AVAILABLE CATEGORIES: ${categories.join(', ') || 'None'}
+EXISTING TAGS: ${tags.join(', ') || 'None'}
+
+USER REQUEST: "${query}"
+
+INSTRUCTIONS:
+1. Find ALL transactions that match the user's criteria - do not miss any!
+2. Matching is CASE-INSENSITIVE (e.g., "amazon", "Amazon", "AMAZON" all match)
+3. Use partial/substring matching (e.g., "amazon" matches "AMAZON.COM", "Amazon Prime", "AMZN MKTP")
+4. Apply the requested changes to EVERY matching transaction
+
+MATCHING EXAMPLES:
+- "Amazon" matches: "AMAZON.COM", "Amazon Prime", "AMZN MKTP US", "Amazon Web Services"
+- "Starbucks" matches: "STARBUCKS", "Starbucks #12345", "STARBUCKS STORE"
+- "DoorDash" matches: "DOORDASH", "DOORDASH*CHIPOTLE", "DD DOORDASH"
+
+RESPOND WITH JSON ONLY (no markdown):
+{
+  "message": "Adding tag 'X' to N transactions matching 'Y'",
+  "changes": [
+    {"transactionId": "id-here", "changes": {"tags": {"add": ["TagName"]}}}
+  ],
+  "newTagsToCreate": ["TagName"]
+}
+
+RULES:
+- Include EVERY matching transaction in the changes array
+- transactionId must exactly match an "id" from the transactions list
+- newTagsToCreate: only tags that don't exist in EXISTING TAGS
+- For tags: use "add" to add, "remove" to remove
+- For category changes: include "category": "NewCategoryName"
+- If no matches found, return empty changes with explanatory message`;
+}
+
+export async function processBulkEdit(options: BulkEditOptions): Promise<BulkEditResponse> {
+  const { provider, modelId, baseUrl, apiKey } = options;
+  const prompt = buildBulkEditPrompt(options);
+  
+  // Use higher token limit for bulk edits to handle many transactions
+  const maxTokens = 8000;
+
+  try {
+    let result: string;
+
+    switch (provider) {
+      case 'openai':
+      case 'custom':
+        result = await callOpenAIText(modelId, apiKey, baseUrl, prompt, maxTokens);
+        break;
+      case 'anthropic':
+        result = await callAnthropicText(modelId, apiKey, prompt, maxTokens);
+        break;
+      case 'google':
+        result = await callGeminiText(modelId, apiKey, prompt, maxTokens);
+        break;
+      default:
+        throw new Error(`Unsupported provider: ${provider}`);
+    }
+
+    // Parse JSON response - strip markdown code blocks if present
+    let cleanedResult = result
+      .replace(/```json\s*/gi, '')
+      .replace(/```\s*/g, '')
+      .trim();
+
+    // Try to find JSON object
+    const jsonMatch = cleanedResult.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      console.error('No JSON object found in bulk edit response:', result);
+      return {
+        message: "I couldn't understand that request. Please try rephrasing it.",
+        changes: [],
+      };
+    }
+
+    const parsed = JSON.parse(jsonMatch[0]) as BulkEditResponse;
+
+    // Validate the response
+    return {
+      message: String(parsed.message || 'Changes identified'),
+      changes: Array.isArray(parsed.changes) ? parsed.changes.map(change => ({
+        transactionId: String(change.transactionId),
+        changes: {
+          category: change.changes?.category,
+          tags: change.changes?.tags ? {
+            add: Array.isArray(change.changes.tags.add) ? change.changes.tags.add.map(String) : undefined,
+            remove: Array.isArray(change.changes.tags.remove) ? change.changes.tags.remove.map(String) : undefined,
+          } : undefined,
+          description: change.changes?.description,
+        },
+      })) : [],
+      newTagsToCreate: Array.isArray(parsed.newTagsToCreate)
+        ? parsed.newTagsToCreate.map(String)
+        : [],
+    };
+  } catch (error) {
+    console.error('AI bulk edit error:', error);
     throw error;
   }
 }

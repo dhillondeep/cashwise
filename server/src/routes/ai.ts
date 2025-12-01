@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
-import { processPDFWithAI, generateInsights, answerFinanceQuestion, processQueryVisualization } from '../services/aiClient.js';
+import { processPDFWithAI, generateInsights, answerFinanceQuestion, processQueryVisualization, processBulkEdit } from '../services/aiClient.js';
 
 export const aiRouter = Router();
 
@@ -224,6 +224,72 @@ aiRouter.post('/query-visualization', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Error processing visualization query:', error);
     const message = error instanceof Error ? error.message : 'Failed to process query';
+    res.status(500).json({ error: message });
+  }
+});
+
+// POST /api/ai/bulk-edit - Process AI bulk edit request
+interface BulkEditRequest {
+  provider: 'openai' | 'anthropic' | 'google' | 'custom';
+  modelId: string;
+  baseUrl?: string;
+  apiKey: string;
+  query: string;
+  transactions: Array<{
+    id: string;
+    description: string;
+    amount: number;
+    category: string;
+    tags: string[];
+    date: string;
+    type: 'income' | 'expense';
+  }>;
+  categories: string[];
+  tags: string[];
+}
+
+aiRouter.post('/bulk-edit', async (req: Request, res: Response) => {
+  try {
+    const {
+      provider,
+      modelId,
+      baseUrl,
+      apiKey,
+      query,
+      transactions,
+      categories,
+      tags,
+    } = req.body as BulkEditRequest;
+
+    if (!provider || !modelId || !apiKey || !query) {
+      res.status(400).json({ error: 'Missing required fields: provider, modelId, apiKey, query' });
+      return;
+    }
+
+    if (!transactions || !Array.isArray(transactions)) {
+      res.status(400).json({ error: 'Missing or invalid transactions array' });
+      return;
+    }
+
+    console.log(`Processing bulk edit with ${provider}/${modelId}: "${query.substring(0, 50)}..." (${transactions.length} transactions)`);
+
+    const result = await processBulkEdit({
+      provider,
+      modelId,
+      baseUrl,
+      apiKey,
+      query,
+      transactions,
+      categories: categories || [],
+      tags: tags || [],
+    });
+
+    console.log(`AI identified ${result.changes.length} transactions to modify`);
+
+    res.json(result);
+  } catch (error) {
+    console.error('Error processing bulk edit:', error);
+    const message = error instanceof Error ? error.message : 'Failed to process bulk edit';
     res.status(500).json({ error: message });
   }
 });

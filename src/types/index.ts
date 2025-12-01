@@ -157,3 +157,31 @@ export type FinanceAction =
   | { type: 'UPDATE_SETTINGS'; payload: Partial<Settings> }
   | { type: 'IMPORT_DATA'; payload: AppData }
   | { type: 'LOAD_DATA'; payload: AppData };
+
+// AI Bulk Edit types
+export interface AIBulkEditRequest {
+  query: string;
+  transactions: Transaction[];
+  categories: Category[];
+  tags: Tag[];
+}
+
+export interface TransactionChange {
+  transactionId: string;
+  transaction: Transaction;  // Original transaction for display
+  changes: {
+    category?: string;       // New category name
+    tags?: {
+      add?: string[];        // Tags to add
+      remove?: string[];     // Tags to remove
+    };
+    description?: string;    // New description
+  };
+}
+
+export interface AIBulkEditResponse {
+  message: string;           // AI explanation
+  changes: TransactionChange[];
+  newTagsToCreate?: string[]; // Tags that don't exist yet
+  error?: string;
+}
