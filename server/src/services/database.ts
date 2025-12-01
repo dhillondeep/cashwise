@@ -106,10 +106,16 @@ db.exec(`
       profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
       category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+      category_ids TEXT,
+      tags TEXT,
+      exclude_tags TEXT,
+      accounts TEXT,
       amount REAL NOT NULL,
       period TEXT NOT NULL,
       start_date TEXT NOT NULL,
-      is_active INTEGER DEFAULT 1
+      is_active INTEGER DEFAULT 1,
+      alert_threshold INTEGER DEFAULT 80,
+      rollover INTEGER DEFAULT 0
     );
 
     -- Goals table (per profile)
@@ -146,6 +152,29 @@ db.exec(`
     CREATE INDEX IF NOT EXISTS idx_ai_providers_profile ON ai_providers(profile_id);
     CREATE INDEX IF NOT EXISTS idx_currencies_profile ON currencies(profile_id);
   `);
+
+// Migration: Add new budget columns if they don't exist (for existing databases)
+const budgetColumns = db.prepare(`PRAGMA table_info(budgets)`).all() as { name: string }[];
+const existingCols = new Set(budgetColumns.map((c) => c.name));
+
+if (!existingCols.has('category_ids')) {
+  db.exec(`ALTER TABLE budgets ADD COLUMN category_ids TEXT`);
+}
+if (!existingCols.has('tags')) {
+  db.exec(`ALTER TABLE budgets ADD COLUMN tags TEXT`);
+}
+if (!existingCols.has('exclude_tags')) {
+  db.exec(`ALTER TABLE budgets ADD COLUMN exclude_tags TEXT`);
+}
+if (!existingCols.has('accounts')) {
+  db.exec(`ALTER TABLE budgets ADD COLUMN accounts TEXT`);
+}
+if (!existingCols.has('alert_threshold')) {
+  db.exec(`ALTER TABLE budgets ADD COLUMN alert_threshold INTEGER DEFAULT 80`);
+}
+if (!existingCols.has('rollover')) {
+  db.exec(`ALTER TABLE budgets ADD COLUMN rollover INTEGER DEFAULT 0`);
+}
 
 console.log(`Database initialized at: ${DB_PATH}`);
 
@@ -215,10 +244,16 @@ export interface BudgetRow {
   profile_id: string;
   name: string;
   category_id: string | null;
+  category_ids: string | null;
+  tags: string | null;
+  exclude_tags: string | null;
+  accounts: string | null;
   amount: number;
   period: string;
   start_date: string;
   is_active: number;
+  alert_threshold: number | null;
+  rollover: number | null;
 }
 
 export interface GoalRow {
@@ -362,12 +397,16 @@ export const budgetQueries = {
     'SELECT * FROM budgets WHERE profile_id = ? ORDER BY name'
   ),
   getById: db.prepare<[string], BudgetRow>('SELECT * FROM budgets WHERE id = ?'),
-  insert: db.prepare<[string, string, string, string | null, number, string, string, number]>(
-    `INSERT INTO budgets (id, profile_id, name, category_id, amount, period, start_date, is_active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  insert: db.prepare<
+    [string, string, string, string | null, string | null, string | null, string | null, string | null, number, string, string, number, number, number]
+  >(
+    `INSERT INTO budgets (id, profile_id, name, category_id, category_ids, tags, exclude_tags, accounts, amount, period, start_date, is_active, alert_threshold, rollover)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ),
-  update: db.prepare<[string, string | null, number, string, string, number, string]>(
-    `UPDATE budgets SET name = ?, category_id = ?, amount = ?, period = ?, start_date = ?, is_active = ?
+  update: db.prepare<
+    [string, string | null, string | null, string | null, string | null, string | null, number, string, string, number, number, number, string]
+  >(
+    `UPDATE budgets SET name = ?, category_id = ?, category_ids = ?, tags = ?, exclude_tags = ?, accounts = ?, amount = ?, period = ?, start_date = ?, is_active = ?, alert_threshold = ?, rollover = ?
      WHERE id = ?`
   ),
   delete: db.prepare<[string]>('DELETE FROM budgets WHERE id = ?'),

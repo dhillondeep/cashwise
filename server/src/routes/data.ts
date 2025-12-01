@@ -111,8 +111,14 @@ dataRouter.get('/state', (req: Request, res: Response) => {
       amount: b.amount,
       period: b.period,
       categoryId: b.category_id || undefined,
+      categoryIds: b.category_ids ? JSON.parse(b.category_ids) : undefined,
+      tags: b.tags ? JSON.parse(b.tags) : undefined,
+      excludeTags: b.exclude_tags ? JSON.parse(b.exclude_tags) : undefined,
+      accounts: b.accounts ? JSON.parse(b.accounts) : undefined,
       startDate: b.start_date,
       isActive: b.is_active === 1,
+      alertThreshold: b.alert_threshold ?? 80,
+      rollover: b.rollover === 1,
     }));
 
     const goals = goalsRaw.map((g) => ({
@@ -626,8 +632,14 @@ dataRouter.get('/budgets', (req: Request, res: Response) => {
       amount: b.amount,
       period: b.period,
       categoryId: b.category_id || undefined,
+      categoryIds: b.category_ids ? JSON.parse(b.category_ids) : undefined,
+      tags: b.tags ? JSON.parse(b.tags) : undefined,
+      excludeTags: b.exclude_tags ? JSON.parse(b.exclude_tags) : undefined,
+      accounts: b.accounts ? JSON.parse(b.accounts) : undefined,
       startDate: b.start_date,
       isActive: b.is_active === 1,
+      alertThreshold: b.alert_threshold ?? 80,
+      rollover: b.rollover === 1,
     }));
     res.json(budgets);
   } catch (error) {
@@ -639,7 +651,7 @@ dataRouter.get('/budgets', (req: Request, res: Response) => {
 dataRouter.post('/budgets', (req: Request, res: Response) => {
   try {
     const profileId = (req as any).profileId;
-    const { id, name, amount, period, categoryId, startDate, isActive } = req.body;
+    const { id, name, amount, period, categoryId, categoryIds, tags, excludeTags, accounts, startDate, isActive, alertThreshold, rollover } = req.body;
     const budgetId = id || nanoid();
 
     budgetQueries.insert.run(
@@ -647,10 +659,16 @@ dataRouter.post('/budgets', (req: Request, res: Response) => {
       profileId,
       name,
       categoryId || null,
+      categoryIds ? JSON.stringify(categoryIds) : null,
+      tags ? JSON.stringify(tags) : null,
+      excludeTags ? JSON.stringify(excludeTags) : null,
+      accounts ? JSON.stringify(accounts) : null,
       amount,
       period,
       startDate,
-      isActive !== false ? 1 : 0
+      isActive !== false ? 1 : 0,
+      alertThreshold ?? 80,
+      rollover ? 1 : 0
     );
 
     const budget = budgetQueries.getById.get(budgetId);
@@ -660,8 +678,14 @@ dataRouter.post('/budgets', (req: Request, res: Response) => {
       amount: budget!.amount,
       period: budget!.period,
       categoryId: budget!.category_id || undefined,
+      categoryIds: budget!.category_ids ? JSON.parse(budget!.category_ids) : undefined,
+      tags: budget!.tags ? JSON.parse(budget!.tags) : undefined,
+      excludeTags: budget!.exclude_tags ? JSON.parse(budget!.exclude_tags) : undefined,
+      accounts: budget!.accounts ? JSON.parse(budget!.accounts) : undefined,
       startDate: budget!.start_date,
       isActive: budget!.is_active === 1,
+      alertThreshold: budget!.alert_threshold ?? 80,
+      rollover: budget!.rollover === 1,
     });
   } catch (error) {
     console.error('Error creating budget:', error);
@@ -671,14 +695,20 @@ dataRouter.post('/budgets', (req: Request, res: Response) => {
 
 dataRouter.put('/budgets/:id', (req: Request, res: Response) => {
   try {
-    const { name, amount, period, categoryId, startDate, isActive } = req.body;
+    const { name, amount, period, categoryId, categoryIds, tags, excludeTags, accounts, startDate, isActive, alertThreshold, rollover } = req.body;
     budgetQueries.update.run(
       name,
       categoryId || null,
+      categoryIds ? JSON.stringify(categoryIds) : null,
+      tags ? JSON.stringify(tags) : null,
+      excludeTags ? JSON.stringify(excludeTags) : null,
+      accounts ? JSON.stringify(accounts) : null,
       amount,
       period,
       startDate,
       isActive !== false ? 1 : 0,
+      alertThreshold ?? 80,
+      rollover ? 1 : 0,
       req.params.id
     );
     const budget = budgetQueries.getById.get(req.params.id);
@@ -691,8 +721,14 @@ dataRouter.put('/budgets/:id', (req: Request, res: Response) => {
       amount: budget.amount,
       period: budget.period,
       categoryId: budget.category_id || undefined,
+      categoryIds: budget.category_ids ? JSON.parse(budget.category_ids) : undefined,
+      tags: budget.tags ? JSON.parse(budget.tags) : undefined,
+      excludeTags: budget.exclude_tags ? JSON.parse(budget.exclude_tags) : undefined,
+      accounts: budget.accounts ? JSON.parse(budget.accounts) : undefined,
       startDate: budget.start_date,
       isActive: budget.is_active === 1,
+      alertThreshold: budget.alert_threshold ?? 80,
+      rollover: budget.rollover === 1,
     });
   } catch (error) {
     console.error('Error updating budget:', error);
