@@ -4,6 +4,9 @@ import { SummaryCards } from './SummaryCards';
 import { SpendingChart } from './SpendingChart';
 import { CategoryBreakdown } from './CategoryBreakdown';
 import { QuickInsights } from './QuickInsights';
+import { BudgetStatusWidget } from './BudgetStatusWidget';
+import { GoalTrackerWidget } from './GoalTrackerWidget';
+import { SavingsRateCard } from './SavingsRateCard';
 import type { Period } from '../../utils/dateUtils';
 
 export function Dashboard() {
@@ -33,6 +36,7 @@ export function Dashboard() {
 
       <SummaryCards period={period} />
 
+      {/* Main Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <SpendingChart period={period} />
         <CategoryBreakdown
@@ -42,6 +46,14 @@ export function Dashboard() {
         />
       </div>
 
+      {/* Budget, Goals & Savings Row */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <BudgetStatusWidget />
+        <GoalTrackerWidget />
+        <SavingsRateCard period={period} />
+      </div>
+
+      {/* Quick Insights */}
       <QuickInsights />
     </div>
   );

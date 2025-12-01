@@ -1,4 +1,4 @@
-import type { Transaction, Category, Tag } from '../types';
+import type { Transaction, Category, Tag, Budget, Goal } from '../types';
 import type {
   DateRange,
   DatePreset,
@@ -14,7 +14,6 @@ import type {
 import {
   startOfDay,
   endOfDay,
-  startOfWeek,
   endOfWeek,
   startOfMonth,
   endOfMonth,
@@ -557,4 +556,260 @@ export function calculateBurnRate(
     trend,
     percentChange,
   };
+}
+
+// =====================
+// Budget Calculations
+// =====================
+
+export interface BudgetStatus {
+  budget: Budget;
+  categoryName: string;
+  spent: number;
+  remaining: number;
+  percentUsed: number;
+  isOverBudget: boolean;
+  isNearLimit: boolean; // > 80% used
+  daysRemaining: number;
+  projectedOverspend: number;
+}
+
+export interface BudgetHealthSummary {
+  totalBudgets: number;
+  onTrackCount: number;
+  nearLimitCount: number;
+  overBudgetCount: number;
+  totalBudgeted: number;
+  totalSpent: number;
+  budgetStatuses: BudgetStatus[];
+}
+
+export function calculateBudgetStatus(
+  budget: Budget,
+  transactions: Transaction[],
+  categories: Category[],
+  dateRange: DateRange
+): BudgetStatus {
+  const category = categories.find(c => c.id === budget.categoryId);
+  const categoryName = category?.name || budget.name;
+
+  // Filter transactions for this budget's category within the date range
+  const relevantTransactions = transactions.filter(t => {
+    if (t.type !== 'expense') return false;
+    if (budget.categoryId && t.category !== categoryName) return false;
+    const txDate = parseISO(t.date);
+    return isWithinInterval(txDate, { start: dateRange.start, end: dateRange.end });
+  });
+
+  const spent = relevantTransactions.reduce((sum, t) => sum + t.amount, 0);
+  const remaining = Math.max(0, budget.amount - spent);
+  const percentUsed = budget.amount > 0 ? (spent / budget.amount) * 100 : 0;
+  const isOverBudget = spent > budget.amount;
+  const isNearLimit = percentUsed >= 80 && !isOverBudget;
+
+  // Calculate days remaining in budget period
+  const now = new Date();
+  const daysRemaining = Math.max(0, differenceInDays(dateRange.end, now));
+
+  // Calculate projected overspend based on current rate
+  const daysPassed = Math.max(1, differenceInDays(now, dateRange.start));
+  const dailyRate = spent / daysPassed;
+  const projectedTotal = dailyRate * differenceInDays(dateRange.end, dateRange.start);
+  const projectedOverspend = Math.max(0, projectedTotal - budget.amount);
+
+  return {
+    budget,
+    categoryName,
+    spent,
+    remaining,
+    percentUsed,
+    isOverBudget,
+    isNearLimit,
+    daysRemaining,
+    projectedOverspend,
+  };
+}
+
+export function calculateBudgetHealth(
+  transactions: Transaction[],
+  budgets: Budget[],
+  categories: Category[],
+  dateRange: DateRange
+): BudgetHealthSummary {
+  const activeBudgets = budgets.filter(b => b.isActive);
+
+  const budgetStatuses = activeBudgets.map(budget =>
+    calculateBudgetStatus(budget, transactions, categories, dateRange)
+  );
+
+  const overBudgetCount = budgetStatuses.filter(s => s.isOverBudget).length;
+  const nearLimitCount = budgetStatuses.filter(s => s.isNearLimit).length;
+  const onTrackCount = budgetStatuses.filter(s => !s.isOverBudget && !s.isNearLimit).length;
+
+  const totalBudgeted = activeBudgets.reduce((sum, b) => sum + b.amount, 0);
+  const totalSpent = budgetStatuses.reduce((sum, s) => sum + s.spent, 0);
+
+  return {
+    totalBudgets: activeBudgets.length,
+    onTrackCount,
+    nearLimitCount,
+    overBudgetCount,
+    totalBudgeted,
+    totalSpent,
+    budgetStatuses,
+  };
+}
+
+// =====================
+// Savings & Goal Calculations
+// =====================
+
+export function calculateSavingsRate(income: number, expenses: number): number {
+  if (income <= 0) return 0;
+  const savings = income - expenses;
+  return (savings / income) * 100;
+}
+
+export interface GoalProgress {
+  goal: Goal;
+  progress: number; // percentage
+  amountRemaining: number;
+  daysRemaining: number | null;
+  requiredMonthlySavings: number | null;
+  projectedCompletionDate: Date | null;
+  isOnTrack: boolean;
+}
+
+export function calculateGoalProgress(
+  goal: Goal,
+  monthlySavingsRate: number
+): GoalProgress {
+  const progress = goal.targetAmount > 0
+    ? (goal.currentAmount / goal.targetAmount) * 100
+    : 0;
+  const amountRemaining = Math.max(0, goal.targetAmount - goal.currentAmount);
+
+  let daysRemaining: number | null = null;
+  let requiredMonthlySavings: number | null = null;
+  let projectedCompletionDate: Date | null = null;
+  let isOnTrack = goal.isCompleted;
+
+  if (goal.deadline) {
+    const deadlineDate = parseISO(goal.deadline);
+    const now = new Date();
+    daysRemaining = Math.max(0, differenceInDays(deadlineDate, now));
+    const monthsRemaining = daysRemaining / 30;
+
+    if (monthsRemaining > 0) {
+      requiredMonthlySavings = amountRemaining / monthsRemaining;
+      isOnTrack = monthlySavingsRate >= requiredMonthlySavings;
+    }
+  }
+
+  // Calculate projected completion date based on current savings rate
+  if (monthlySavingsRate > 0 && amountRemaining > 0) {
+    const monthsToComplete = amountRemaining / monthlySavingsRate;
+    projectedCompletionDate = new Date();
+    projectedCompletionDate.setMonth(projectedCompletionDate.getMonth() + Math.ceil(monthsToComplete));
+  }
+
+  return {
+    goal,
+    progress: Math.min(progress, 100),
+    amountRemaining,
+    daysRemaining,
+    requiredMonthlySavings,
+    projectedCompletionDate,
+    isOnTrack,
+  };
+}
+
+// =====================
+// Account Aggregation
+// =====================
+
+export interface AccountAggregate {
+  account: string;
+  amount: number;
+  percentage: number;
+  transactionCount: number;
+}
+
+export function aggregateByAccount(
+  transactions: Transaction[],
+  type: 'income' | 'expense' | 'all' = 'expense'
+): AccountAggregate[] {
+  const filtered = type === 'all' ? transactions : transactions.filter(t => t.type === type);
+  const total = filtered.reduce((sum, t) => sum + t.amount, 0);
+
+  const byAccount: Record<string, { amount: number; count: number }> = {};
+
+  filtered.forEach(t => {
+    const account = t.account || 'Unknown';
+    if (!byAccount[account]) {
+      byAccount[account] = { amount: 0, count: 0 };
+    }
+    byAccount[account].amount += t.amount;
+    byAccount[account].count += 1;
+  });
+
+  return Object.entries(byAccount)
+    .map(([account, data]) => ({
+      account,
+      amount: data.amount,
+      percentage: total > 0 ? (data.amount / total) * 100 : 0,
+      transactionCount: data.count,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+}
+
+// =====================
+// Top Transactions
+// =====================
+
+export function getTopTransactions(
+  transactions: Transaction[],
+  type: 'income' | 'expense' | 'all' = 'expense',
+  limit: number = 10
+): Transaction[] {
+  const filtered = type === 'all' ? transactions : transactions.filter(t => t.type === type);
+  return [...filtered]
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, limit);
+}
+
+// =====================
+// Income Sources
+// =====================
+
+export interface IncomeSourceAggregate {
+  source: string;
+  amount: number;
+  percentage: number;
+  transactionCount: number;
+}
+
+export function aggregateIncomeSources(transactions: Transaction[]): IncomeSourceAggregate[] {
+  const incomeTransactions = transactions.filter(t => t.type === 'income');
+  const total = incomeTransactions.reduce((sum, t) => sum + t.amount, 0);
+
+  const bySource: Record<string, { amount: number; count: number }> = {};
+
+  incomeTransactions.forEach(t => {
+    const source = t.category || t.description || 'Other Income';
+    if (!bySource[source]) {
+      bySource[source] = { amount: 0, count: 0 };
+    }
+    bySource[source].amount += t.amount;
+    bySource[source].count += 1;
+  });
+
+  return Object.entries(bySource)
+    .map(([source, data]) => ({
+      source,
+      amount: data.amount,
+      percentage: total > 0 ? (data.amount / total) * 100 : 0,
+      transactionCount: data.count,
+    }))
+    .sort((a, b) => b.amount - a.amount);
 }

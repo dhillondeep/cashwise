@@ -104,6 +104,8 @@ export interface TransactionDetailContext {
     category?: string;
     tag?: string;
     dateRange?: DateRange;
+    account?: string;
+    transactionIds?: string[];
   };
 }
 

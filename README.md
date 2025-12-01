@@ -123,19 +123,7 @@ To use AI features (natural language queries, PDF import):
 - **better-sqlite3** — Fast SQLite database
 - **OpenAI/Anthropic/Google SDKs** — AI provider integrations
 
-
 ## 🔧 Configuration
-
-### Environment Variables
-
-The server reads API keys from the frontend requests (stored in browser), but you can also set defaults:
-
-```env
-# server/.env (optional)
-OPENAI_API_KEY=sk-...
-ANTHROPIC_API_KEY=sk-ant-...
-GOOGLE_API_KEY=...
-```
 
 ### Customization
 

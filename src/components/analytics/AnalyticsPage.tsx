@@ -9,13 +9,22 @@ import { TagAnalysisChart } from './charts/TagAnalysisChart';
 import { ComparisonChart } from './charts/ComparisonChart';
 import { AIQueryBar } from './AIQueryBar';
 import { TransactionDetailPanel } from './TransactionDetailPanel';
+import { AnalyticsTabs, type AnalyticsTab } from './AnalyticsTabs';
+import { SummaryHeader } from './SummaryHeader';
+import { BudgetOverviewCard } from './BudgetOverviewCard';
+import { GoalProgressPanel } from './GoalProgressPanel';
+import { TopTransactionsChart } from './charts/TopTransactionsChart';
+import { AccountBreakdownChart } from './charts/AccountBreakdownChart';
+import { InsightsPanel } from './insights/InsightsPanel';
 import type { DateRange, AnalyticsFilters, ComparisonConfig, TransactionDetailContext, AIQueryMessage } from '../../types/analytics';
-import { getDateRangeFromPreset, filterTransactions, calculateSummary, calculateBurnRate } from '../../utils/analyticsUtils';
-import { TrendingUp, TrendingDown, DollarSign, Receipt, Flame } from 'lucide-react';
+import { getDateRangeFromPreset, filterTransactions, calculateBudgetHealth } from '../../utils/analyticsUtils';
 
 export function AnalyticsPage() {
   const { state } = useFinance();
   const { currencySymbol } = state.settings;
+
+  // Tab state
+  const [activeTab, setActiveTab] = useState<AnalyticsTab>('overview');
 
   // Filter state
   const [dateRange, setDateRange] = useState<DateRange>(() => getDateRangeFromPreset('last30days'));
@@ -58,24 +67,19 @@ export function AnalyticsPage() {
     [state.transactions, filters]
   );
 
-  // Calculate summary
-  const summary = useMemo(() => calculateSummary(filteredTransactions), [filteredTransactions]);
-
-  // Calculate burn rate
-  const burnRate = useMemo(
-    () => calculateBurnRate(filteredTransactions, dateRange),
-    [filteredTransactions, dateRange]
+  // Budget health for context
+  const budgetHealth = useMemo(
+    () => calculateBudgetHealth(state.transactions, state.budgets, state.categories, dateRange),
+    [state.transactions, state.budgets, state.categories, dateRange]
   );
 
   // Handle AI filter updates
   const handleAIFilterUpdate = useCallback((newFilters: Partial<AnalyticsFilters & { comparison?: ComparisonConfig }>) => {
     if (newFilters.dateRange) {
       const dr = newFilters.dateRange;
-      // If AI returned a preset, convert it to proper DateRange with Date objects
       if (dr.preset && dr.preset !== 'custom') {
         setDateRange(getDateRangeFromPreset(dr.preset));
       } else if (dr.start && dr.end) {
-        // Convert string dates to Date objects if needed
         setDateRange({
           start: dr.start instanceof Date ? dr.start : new Date(dr.start),
           end: dr.end instanceof Date ? dr.end : new Date(dr.end),
@@ -83,12 +87,9 @@ export function AnalyticsPage() {
         });
       }
     }
-    // Always apply categories if present (even empty array means clear filter)
     if (newFilters.categories !== undefined) setSelectedCategories(newFilters.categories);
-    // Always apply tags if present (even empty array means clear filter)
     if (newFilters.tags !== undefined) setSelectedTags(newFilters.tags);
     if (newFilters.transactionType) setTransactionType(newFilters.transactionType);
-    // Always apply comparison state if present (to properly disable it when not comparing)
     if (newFilters.comparison !== undefined) {
       setComparison({
         enabled: newFilters.comparison.enabled ?? false,
@@ -123,9 +124,294 @@ export function AnalyticsPage() {
         return date >= start && date <= end;
       });
     }
+    if (detailPanel.filters.account) {
+      filtered = filtered.filter(t => t.account === detailPanel.filters.account);
+    }
+    if (detailPanel.filters.transactionIds) {
+      filtered = filtered.filter(t => detailPanel.filters.transactionIds!.includes(t.id));
+    }
 
     return filtered;
   }, [detailPanel, filteredTransactions]);
+
+  // Get budget context for a category
+  const getBudgetForCategory = useCallback((categoryName: string) => {
+    return budgetHealth.budgetStatuses.find(s => s.categoryName === categoryName);
+  }, [budgetHealth]);
+
+  // Render tab content
+  const renderTabContent = () => {
+    switch (activeTab) {
+      case 'overview':
+        return (
+          <div className="space-y-6">
+            {/* AI Query Bar */}
+            <AIQueryBar
+              messages={queryMessages}
+              onMessagesChange={setQueryMessages}
+              onFilterUpdate={handleAIFilterUpdate}
+              currentFilters={filters}
+              comparison={comparison}
+              categories={state.categories}
+              tags={state.tags || []}
+              currencySymbol={currencySymbol}
+            />
+
+            {/* AI Insights Panel */}
+            <InsightsPanel
+              transactions={filteredTransactions}
+              categories={state.categories}
+              budgets={state.budgets}
+              goals={state.goals}
+              dateRange={dateRange}
+              currencySymbol={currencySymbol}
+              onFilterUpdate={handleAIFilterUpdate}
+            />
+
+            {/* Budget Overview */}
+            {state.budgets.length > 0 && (
+              <BudgetOverviewCard
+                transactions={filteredTransactions}
+                budgets={state.budgets}
+                categories={state.categories}
+                dateRange={dateRange}
+                currencySymbol={currencySymbol}
+                onCategoryClick={(category) => {
+                  handleChartClick({
+                    visible: true,
+                    title: `${category} transactions`,
+                    filters: { category },
+                  });
+                }}
+              />
+            )}
+
+            {/* Top Transactions */}
+            <TopTransactionsChart
+              transactions={filteredTransactions}
+              currencySymbol={currencySymbol}
+              onTransactionClick={(transaction) => {
+                handleChartClick({
+                  visible: true,
+                  title: `Transaction: ${transaction.description}`,
+                  filters: { transactionIds: [transaction.id] },
+                });
+              }}
+            />
+
+            {/* Comparison Chart */}
+            {comparison.enabled && (
+              <ComparisonChart
+                transactions={state.transactions}
+                categories={state.categories}
+                tags={state.tags || []}
+                comparison={comparison}
+                dateRange={dateRange}
+                currencySymbol={currencySymbol}
+                onItemClick={(item) => {
+                  handleChartClick({
+                    visible: true,
+                    title: `${item} transactions`,
+                    filters: comparison.mode === 'categories' ? { category: item } : { tag: item },
+                  });
+                }}
+              />
+            )}
+          </div>
+        );
+
+      case 'spending':
+        return (
+          <div className="space-y-6">
+            {/* Filters */}
+            <CategoryTagFilter
+              selectedCategories={selectedCategories}
+              selectedTags={selectedTags}
+              onCategoriesChange={setSelectedCategories}
+              onTagsChange={setSelectedTags}
+              transactionType={transactionType}
+              onTransactionTypeChange={setTransactionType}
+              comparison={comparison}
+              onComparisonChange={setComparison}
+              categories={state.categories}
+              tags={state.tags || []}
+            />
+
+            {/* Spending Trends */}
+            <SpendingTrendsChart
+              transactions={filteredTransactions}
+              dateRange={dateRange}
+              currencySymbol={currencySymbol}
+              onSegmentClick={(periodStart, periodEnd) => {
+                handleChartClick({
+                  visible: true,
+                  title: `Transactions from ${periodStart.toLocaleDateString()} to ${periodEnd.toLocaleDateString()}`,
+                  filters: { dateRange: { start: periodStart, end: periodEnd } },
+                });
+              }}
+            />
+
+            {/* Two Column Layout */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <CategoryBreakdownChart
+                transactions={filteredTransactions}
+                categories={state.categories}
+                budgets={state.budgets}
+                currencySymbol={currencySymbol}
+                type={transactionType === 'all' ? 'expense' : transactionType}
+                dateRange={dateRange}
+                onSegmentClick={(category) => {
+                  handleChartClick({
+                    visible: true,
+                    title: `${category} transactions`,
+                    filters: { category },
+                  });
+                }}
+              />
+              <TagAnalysisChart
+                transactions={filteredTransactions}
+                tags={state.tags || []}
+                currencySymbol={currencySymbol}
+                onSegmentClick={(tag) => {
+                  handleChartClick({
+                    visible: true,
+                    title: `Transactions tagged "${tag}"`,
+                    filters: { tag },
+                  });
+                }}
+              />
+            </div>
+
+            {/* Account Breakdown */}
+            <AccountBreakdownChart
+              transactions={filteredTransactions}
+              currencySymbol={currencySymbol}
+              onSegmentClick={(account) => {
+                handleChartClick({
+                  visible: true,
+                  title: `Transactions from ${account}`,
+                  filters: { account },
+                });
+              }}
+            />
+          </div>
+        );
+
+      case 'income':
+        return (
+          <div className="space-y-6">
+            {/* Goal Progress */}
+            {state.goals.length > 0 && (
+              <GoalProgressPanel
+                goals={state.goals}
+                transactions={filteredTransactions}
+                currencySymbol={currencySymbol}
+              />
+            )}
+
+            {/* Income Trends - reuse spending trends but filtered to income */}
+            <SpendingTrendsChart
+              transactions={filteredTransactions.filter(t => t.type === 'income')}
+              dateRange={dateRange}
+              currencySymbol={currencySymbol}
+              onSegmentClick={(periodStart, periodEnd) => {
+                handleChartClick({
+                  visible: true,
+                  title: `Income from ${periodStart.toLocaleDateString()} to ${periodEnd.toLocaleDateString()}`,
+                  filters: { dateRange: { start: periodStart, end: periodEnd } },
+                });
+              }}
+            />
+
+            {/* Income by Category */}
+            <CategoryBreakdownChart
+              transactions={filteredTransactions}
+              categories={state.categories}
+              budgets={[]}
+              currencySymbol={currencySymbol}
+              type="income"
+              onSegmentClick={(category) => {
+                handleChartClick({
+                  visible: true,
+                  title: `${category} income`,
+                  filters: { category },
+                });
+              }}
+            />
+
+            {/* Top Income Transactions */}
+            <TopTransactionsChart
+              transactions={filteredTransactions}
+              type="income"
+              currencySymbol={currencySymbol}
+              onTransactionClick={(transaction) => {
+                handleChartClick({
+                  visible: true,
+                  title: `Transaction: ${transaction.description}`,
+                  filters: { transactionIds: [transaction.id] },
+                });
+              }}
+            />
+          </div>
+        );
+
+      case 'time':
+        return (
+          <div className="space-y-6">
+            {/* Monthly Comparison */}
+            <MonthlyComparisonChart
+              transactions={state.transactions}
+              currencySymbol={currencySymbol}
+              onSegmentClick={(monthDate) => {
+                const start = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
+                const end = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0);
+                handleChartClick({
+                  visible: true,
+                  title: `Transactions in ${monthDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}`,
+                  filters: { dateRange: { start, end } },
+                });
+              }}
+            />
+
+            {/* Spending Trends with full date range */}
+            <SpendingTrendsChart
+              transactions={filteredTransactions}
+              dateRange={dateRange}
+              currencySymbol={currencySymbol}
+              onSegmentClick={(periodStart, periodEnd) => {
+                handleChartClick({
+                  visible: true,
+                  title: `Transactions from ${periodStart.toLocaleDateString()} to ${periodEnd.toLocaleDateString()}`,
+                  filters: { dateRange: { start: periodStart, end: periodEnd } },
+                });
+              }}
+            />
+
+            {/* Comparison Chart */}
+            {comparison.enabled && (
+              <ComparisonChart
+                transactions={state.transactions}
+                categories={state.categories}
+                tags={state.tags || []}
+                comparison={comparison}
+                dateRange={dateRange}
+                currencySymbol={currencySymbol}
+                onItemClick={(item) => {
+                  handleChartClick({
+                    visible: true,
+                    title: `${item} transactions`,
+                    filters: comparison.mode === 'categories' ? { category: item } : { tag: item },
+                  });
+                }}
+              />
+            )}
+          </div>
+        );
+
+      default:
+        return null;
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -140,196 +426,21 @@ export function AnalyticsPage() {
         <DateRangePicker value={dateRange} onChange={setDateRange} />
       </div>
 
-      {/* AI Query Bar */}
-      <AIQueryBar
-        messages={queryMessages}
-        onMessagesChange={setQueryMessages}
-        onFilterUpdate={handleAIFilterUpdate}
-        currentFilters={filters}
-        comparison={comparison}
-        categories={state.categories}
-        tags={state.tags || []}
-        currencySymbol={currencySymbol}
-      />
-
-      {/* Filters */}
-      <CategoryTagFilter
-        selectedCategories={selectedCategories}
-        selectedTags={selectedTags}
-        onCategoriesChange={setSelectedCategories}
-        onTagsChange={setSelectedTags}
-        transactionType={transactionType}
-        onTransactionTypeChange={setTransactionType}
-        comparison={comparison}
-        onComparisonChange={setComparison}
-        categories={state.categories}
-        tags={state.tags || []}
-      />
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-green-100 rounded-lg">
-              <TrendingUp size={20} className="text-green-600" />
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Income</p>
-              <p className="text-lg font-semibold text-gray-900">
-                {currencySymbol}
-                {summary.totalIncome.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-red-100 rounded-lg">
-              <TrendingDown size={20} className="text-red-600" />
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Expenses</p>
-              <p className="text-lg font-semibold text-gray-900">
-                {currencySymbol}
-                {summary.totalExpenses.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className={`p-2 rounded-lg ${summary.net >= 0 ? 'bg-blue-100' : 'bg-amber-100'}`}>
-              <DollarSign size={20} className={summary.net >= 0 ? 'text-blue-600' : 'text-amber-600'} />
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Net</p>
-              <p className={`text-lg font-semibold ${summary.net >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                {summary.net >= 0 ? '+' : ''}
-                {currencySymbol}
-                {summary.net.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-gray-100 rounded-lg">
-              <Receipt size={20} className="text-gray-600" />
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Transactions</p>
-              <p className="text-lg font-semibold text-gray-900">{summary.transactionCount}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Burn Rate Card */}
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className={`p-2 rounded-lg ${
-              burnRate.trend === 'increasing' ? 'bg-red-100' :
-              burnRate.trend === 'decreasing' ? 'bg-green-100' : 'bg-gray-100'
-            }`}>
-              <Flame size={20} className={
-                burnRate.trend === 'increasing' ? 'text-red-600' :
-                burnRate.trend === 'decreasing' ? 'text-green-600' : 'text-gray-600'
-              } />
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Daily Burn</p>
-              <p className="text-lg font-semibold text-gray-900">
-                {currencySymbol}
-                {burnRate.dailyAverage.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-              </p>
-              {burnRate.percentChange !== 0 && (
-                <p className={`text-xs ${burnRate.trend === 'increasing' ? 'text-red-600' : 'text-green-600'}`}>
-                  {burnRate.trend === 'increasing' ? '↑' : '↓'} {Math.abs(burnRate.percentChange).toFixed(0)}%
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Comparison Chart - shown when comparison mode is enabled */}
-      {comparison.enabled && (
-        <ComparisonChart
-          transactions={state.transactions}
-          categories={state.categories}
-          tags={state.tags || []}
-          comparison={comparison}
-          dateRange={dateRange}
-          currencySymbol={currencySymbol}
-          onItemClick={(item) => {
-            handleChartClick({
-              visible: true,
-              title: `${item} transactions`,
-              filters: comparison.mode === 'categories' ? { category: item } : { tag: item },
-            });
-          }}
-        />
-      )}
-
-      {/* Spending Trends Chart */}
-      <SpendingTrendsChart
+      {/* Summary Header */}
+      <SummaryHeader
         transactions={filteredTransactions}
+        budgets={state.budgets}
+        goals={state.goals}
+        categories={state.categories}
         dateRange={dateRange}
         currencySymbol={currencySymbol}
-        onSegmentClick={(periodStart, periodEnd) => {
-          handleChartClick({
-            visible: true,
-            title: `Transactions from ${periodStart.toLocaleDateString()} to ${periodEnd.toLocaleDateString()}`,
-            filters: { dateRange: { start: periodStart, end: periodEnd } },
-          });
-        }}
       />
 
-      {/* Two Column Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <CategoryBreakdownChart
-          transactions={filteredTransactions}
-          categories={state.categories}
-          currencySymbol={currencySymbol}
-          type={transactionType === 'all' ? 'expense' : transactionType}
-          onSegmentClick={(category) => {
-            handleChartClick({
-              visible: true,
-              title: `${category} transactions`,
-              filters: { category },
-            });
-          }}
-        />
-        <TagAnalysisChart
-          transactions={filteredTransactions}
-          tags={state.tags || []}
-          currencySymbol={currencySymbol}
-          onSegmentClick={(tag) => {
-            handleChartClick({
-              visible: true,
-              title: `Transactions tagged "${tag}"`,
-              filters: { tag },
-            });
-          }}
-        />
-      </div>
+      {/* Tabs */}
+      <AnalyticsTabs activeTab={activeTab} onTabChange={setActiveTab} />
 
-      {/* Monthly Comparison */}
-      <MonthlyComparisonChart
-        transactions={state.transactions}
-        currencySymbol={currencySymbol}
-        onSegmentClick={(monthDate) => {
-          const start = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
-          const end = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0);
-          handleChartClick({
-            visible: true,
-            title: `Transactions in ${monthDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}`,
-            filters: { dateRange: { start, end } },
-          });
-        }}
-      />
+      {/* Tab Content */}
+      {renderTabContent()}
 
       {/* Transaction Detail Panel */}
       <TransactionDetailPanel
@@ -337,6 +448,7 @@ export function AnalyticsPage() {
         title={detailPanel.title}
         transactions={detailTransactions}
         currencySymbol={currencySymbol}
+        budgetContext={detailPanel.filters.category ? getBudgetForCategory(detailPanel.filters.category) : undefined}
         onClose={() => setDetailPanel({ visible: false, title: '', filters: {} })}
       />
     </div>
