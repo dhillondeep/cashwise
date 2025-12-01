@@ -107,6 +107,17 @@ function financeReducer(state: FinanceState, action: ExtendedAction): FinanceSta
       return {
         ...state,
         goals: state.goals.filter((g) => g.id !== action.payload),
+        goalContributions: (state.goalContributions || []).filter((c) => c.goalId !== action.payload),
+      };
+    case 'ADD_GOAL_CONTRIBUTION':
+      return {
+        ...state,
+        goalContributions: [...(state.goalContributions || []), action.payload],
+      };
+    case 'DELETE_GOAL_CONTRIBUTION':
+      return {
+        ...state,
+        goalContributions: (state.goalContributions || []).filter((c) => c.id !== action.payload),
       };
     case 'ADD_AI_PROVIDER':
       return { ...state, aiProviders: [...state.aiProviders, action.payload] };

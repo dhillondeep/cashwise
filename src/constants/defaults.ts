@@ -55,6 +55,7 @@ export const DEFAULT_APP_DATA: AppData = {
   accounts: DEFAULT_ACCOUNTS,
   budgets: [],
   goals: [],
+  goalContributions: [],
   currencies: DEFAULT_CURRENCIES,
   settings: DEFAULT_SETTINGS,
   aiProviders: DEFAULT_AI_PROVIDERS,

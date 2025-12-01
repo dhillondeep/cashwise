@@ -6,6 +6,7 @@ import type {
   Account,
   Budget,
   Goal,
+  GoalContribution,
   Currency,
   Settings,
   AIProvider,
@@ -269,6 +270,28 @@ export async function updateGoal(goal: Goal): Promise<Goal> {
 
 export async function deleteGoal(id: string): Promise<void> {
   await apiRequest(`/goals/${id}`, { method: 'DELETE' });
+}
+
+// ============ Goal Contributions ============
+
+export async function getGoalContributions(goalId: string): Promise<GoalContribution[]> {
+  return apiRequest<GoalContribution[]>(`/goals/${goalId}/contributions`);
+}
+
+export async function createGoalContribution(
+  goalId: string,
+  contribution: Omit<GoalContribution, 'id' | 'goalId' | 'createdAt'> & { id?: string }
+): Promise<{ contribution: GoalContribution; goal: Goal }> {
+  return apiRequest<{ contribution: GoalContribution; goal: Goal }>(`/goals/${goalId}/contributions`, {
+    method: 'POST',
+    body: JSON.stringify(contribution),
+  });
+}
+
+export async function deleteGoalContribution(id: string): Promise<{ success: boolean; goal: Goal }> {
+  return apiRequest<{ success: boolean; goal: Goal }>(`/goal-contributions/${id}`, { 
+    method: 'DELETE' 
+  });
 }
 
 // ============ Settings ============

@@ -127,8 +127,25 @@ db.exec(`
       current_amount REAL DEFAULT 0,
       deadline TEXT,
       is_completed INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      recurring_amount REAL,
+      recurring_frequency TEXT,
+      last_recurring_date TEXT
+    );
+
+    -- Goal contributions table (per goal)
+    CREATE TABLE IF NOT EXISTS goal_contributions (
+      id TEXT PRIMARY KEY,
+      goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+      amount REAL NOT NULL,
+      type TEXT NOT NULL,
+      transaction_id TEXT,
+      note TEXT,
+      date TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE INDEX IF NOT EXISTS idx_goal_contributions_goal ON goal_contributions(goal_id);
 
     -- Currencies table (per profile)
     CREATE TABLE IF NOT EXISTS currencies (
@@ -175,6 +192,35 @@ if (!existingCols.has('alert_threshold')) {
 if (!existingCols.has('rollover')) {
   db.exec(`ALTER TABLE budgets ADD COLUMN rollover INTEGER DEFAULT 0`);
 }
+
+// Migration: Add new goal columns if they don't exist (for existing databases)
+const goalColumns = db.prepare(`PRAGMA table_info(goals)`).all() as { name: string }[];
+const existingGoalCols = new Set(goalColumns.map((c) => c.name));
+
+if (!existingGoalCols.has('recurring_amount')) {
+  db.exec(`ALTER TABLE goals ADD COLUMN recurring_amount REAL`);
+}
+if (!existingGoalCols.has('recurring_frequency')) {
+  db.exec(`ALTER TABLE goals ADD COLUMN recurring_frequency TEXT`);
+}
+if (!existingGoalCols.has('last_recurring_date')) {
+  db.exec(`ALTER TABLE goals ADD COLUMN last_recurring_date TEXT`);
+}
+
+// Migration: Create goal_contributions table if not exists
+db.exec(`
+  CREATE TABLE IF NOT EXISTS goal_contributions (
+    id TEXT PRIMARY KEY,
+    goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+    amount REAL NOT NULL,
+    type TEXT NOT NULL,
+    transaction_id TEXT,
+    note TEXT,
+    date TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_goal_contributions_goal ON goal_contributions(goal_id);
+`);
 
 console.log(`Database initialized at: ${DB_PATH}`);
 
@@ -264,6 +310,20 @@ export interface GoalRow {
   current_amount: number;
   deadline: string | null;
   is_completed: number;
+  created_at: string;
+  recurring_amount: number | null;
+  recurring_frequency: string | null;
+  last_recurring_date: string | null;
+}
+
+export interface GoalContributionRow {
+  id: string;
+  goal_id: string;
+  amount: number;
+  type: string;
+  transaction_id: string | null;
+  note: string | null;
+  date: string;
   created_at: string;
 }
 
@@ -418,15 +478,29 @@ export const goalQueries = {
     'SELECT * FROM goals WHERE profile_id = ? ORDER BY deadline'
   ),
   getById: db.prepare<[string], GoalRow>('SELECT * FROM goals WHERE id = ?'),
-  insert: db.prepare<[string, string, string, number, number, string | null, number, string]>(
-    `INSERT INTO goals (id, profile_id, name, target_amount, current_amount, deadline, is_completed, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  insert: db.prepare<[string, string, string, number, number, string | null, number, string, number | null, string | null, string | null]>(
+    `INSERT INTO goals (id, profile_id, name, target_amount, current_amount, deadline, is_completed, created_at, recurring_amount, recurring_frequency, last_recurring_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ),
-  update: db.prepare<[string, number, number, string | null, number, string]>(
-    `UPDATE goals SET name = ?, target_amount = ?, current_amount = ?, deadline = ?, is_completed = ?
+  update: db.prepare<[string, number, number, string | null, number, number | null, string | null, string | null, string]>(
+    `UPDATE goals SET name = ?, target_amount = ?, current_amount = ?, deadline = ?, is_completed = ?, recurring_amount = ?, recurring_frequency = ?, last_recurring_date = ?
      WHERE id = ?`
   ),
   delete: db.prepare<[string]>('DELETE FROM goals WHERE id = ?'),
+};
+
+// Goal contribution queries
+export const goalContributionQueries = {
+  getByGoal: db.prepare<[string], GoalContributionRow>(
+    'SELECT * FROM goal_contributions WHERE goal_id = ? ORDER BY date DESC'
+  ),
+  getById: db.prepare<[string], GoalContributionRow>('SELECT * FROM goal_contributions WHERE id = ?'),
+  insert: db.prepare<[string, string, number, string, string | null, string | null, string, string]>(
+    `INSERT INTO goal_contributions (id, goal_id, amount, type, transaction_id, note, date, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ),
+  delete: db.prepare<[string]>('DELETE FROM goal_contributions WHERE id = ?'),
+  deleteByGoal: db.prepare<[string]>('DELETE FROM goal_contributions WHERE goal_id = ?'),
 };
 
 // AI Provider queries

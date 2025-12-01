@@ -10,6 +10,7 @@ import {
   transactionTagQueries,
   budgetQueries,
   goalQueries,
+  goalContributionQueries,
   aiProviderQueries,
   currencyQueries,
   runInTransaction,
@@ -19,6 +20,7 @@ import {
   type TransactionRow,
   type BudgetRow,
   type GoalRow,
+  type GoalContributionRow,
   type AIProviderRow,
   type CurrencyRow,
 } from '../services/database.js';
@@ -129,7 +131,25 @@ dataRouter.get('/state', (req: Request, res: Response) => {
       deadline: g.deadline || undefined,
       isCompleted: g.is_completed === 1,
       createdAt: g.created_at,
+      recurringAmount: g.recurring_amount ?? undefined,
+      recurringFrequency: g.recurring_frequency ?? undefined,
+      lastRecurringDate: g.last_recurring_date ?? undefined,
     }));
+
+    // Get all goal contributions
+    const goalContributions = goals.flatMap((g) => {
+      const contributions = goalContributionQueries.getByGoal.all(g.id);
+      return contributions.map((c) => ({
+        id: c.id,
+        goalId: c.goal_id,
+        amount: c.amount,
+        type: c.type,
+        transactionId: c.transaction_id ?? undefined,
+        note: c.note ?? undefined,
+        date: c.date,
+        createdAt: c.created_at,
+      }));
+    });
 
     const aiProviders = aiProvidersRaw.map((p) => ({
       id: p.id,
@@ -172,6 +192,7 @@ dataRouter.get('/state', (req: Request, res: Response) => {
       accounts,
       budgets,
       goals,
+      goalContributions,
       currencies,
       settings,
       aiProviders,
@@ -759,6 +780,9 @@ dataRouter.get('/goals', (req: Request, res: Response) => {
       deadline: g.deadline || undefined,
       isCompleted: g.is_completed === 1,
       createdAt: g.created_at,
+      recurringAmount: g.recurring_amount ?? undefined,
+      recurringFrequency: g.recurring_frequency ?? undefined,
+      lastRecurringDate: g.last_recurring_date ?? undefined,
     }));
     res.json(goals);
   } catch (error) {
@@ -770,7 +794,7 @@ dataRouter.get('/goals', (req: Request, res: Response) => {
 dataRouter.post('/goals', (req: Request, res: Response) => {
   try {
     const profileId = (req as any).profileId;
-    const { id, name, targetAmount, currentAmount, deadline, isCompleted, createdAt } = req.body;
+    const { id, name, targetAmount, currentAmount, deadline, isCompleted, createdAt, recurringAmount, recurringFrequency, lastRecurringDate } = req.body;
     const goalId = id || nanoid();
     const now = createdAt || new Date().toISOString();
 
@@ -782,7 +806,10 @@ dataRouter.post('/goals', (req: Request, res: Response) => {
       currentAmount || 0,
       deadline || null,
       isCompleted ? 1 : 0,
-      now
+      now,
+      recurringAmount ?? null,
+      recurringFrequency ?? null,
+      lastRecurringDate ?? null
     );
 
     const goal = goalQueries.getById.get(goalId);
@@ -794,6 +821,9 @@ dataRouter.post('/goals', (req: Request, res: Response) => {
       deadline: goal!.deadline || undefined,
       isCompleted: goal!.is_completed === 1,
       createdAt: goal!.created_at,
+      recurringAmount: goal!.recurring_amount ?? undefined,
+      recurringFrequency: goal!.recurring_frequency ?? undefined,
+      lastRecurringDate: goal!.last_recurring_date ?? undefined,
     });
   } catch (error) {
     console.error('Error creating goal:', error);
@@ -803,13 +833,16 @@ dataRouter.post('/goals', (req: Request, res: Response) => {
 
 dataRouter.put('/goals/:id', (req: Request, res: Response) => {
   try {
-    const { name, targetAmount, currentAmount, deadline, isCompleted } = req.body;
+    const { name, targetAmount, currentAmount, deadline, isCompleted, recurringAmount, recurringFrequency, lastRecurringDate } = req.body;
     goalQueries.update.run(
       name,
       targetAmount,
       currentAmount || 0,
       deadline || null,
       isCompleted ? 1 : 0,
+      recurringAmount ?? null,
+      recurringFrequency ?? null,
+      lastRecurringDate ?? null,
       req.params.id
     );
     const goal = goalQueries.getById.get(req.params.id);
@@ -824,6 +857,9 @@ dataRouter.put('/goals/:id', (req: Request, res: Response) => {
       deadline: goal.deadline || undefined,
       isCompleted: goal.is_completed === 1,
       createdAt: goal.created_at,
+      recurringAmount: goal.recurring_amount ?? undefined,
+      recurringFrequency: goal.recurring_frequency ?? undefined,
+      lastRecurringDate: goal.last_recurring_date ?? undefined,
     });
   } catch (error) {
     console.error('Error updating goal:', error);
@@ -838,6 +874,156 @@ dataRouter.delete('/goals/:id', (req: Request, res: Response) => {
   } catch (error) {
     console.error('Error deleting goal:', error);
     res.status(500).json({ error: 'Failed to delete goal' });
+  }
+});
+
+// ============ Goal Contributions ============
+
+dataRouter.get('/goals/:goalId/contributions', (req: Request, res: Response) => {
+  try {
+    const contributions = goalContributionQueries.getByGoal.all(req.params.goalId).map((c) => ({
+      id: c.id,
+      goalId: c.goal_id,
+      amount: c.amount,
+      type: c.type,
+      transactionId: c.transaction_id ?? undefined,
+      note: c.note ?? undefined,
+      date: c.date,
+      createdAt: c.created_at,
+    }));
+    res.json(contributions);
+  } catch (error) {
+    console.error('Error getting goal contributions:', error);
+    res.status(500).json({ error: 'Failed to get goal contributions' });
+  }
+});
+
+dataRouter.post('/goals/:goalId/contributions', (req: Request, res: Response) => {
+  try {
+    const { id, amount, type, transactionId, note, date, createdAt } = req.body;
+    const contributionId = id || nanoid();
+    const now = createdAt || new Date().toISOString();
+    const contributionDate = date || now.split('T')[0];
+
+    // Get the goal to update currentAmount
+    const goal = goalQueries.getById.get(req.params.goalId);
+    if (!goal) {
+      return res.status(404).json({ error: 'Goal not found' });
+    }
+
+    runInTransaction(() => {
+      // Insert contribution
+      goalContributionQueries.insert.run(
+        contributionId,
+        req.params.goalId,
+        amount,
+        type || 'manual',
+        transactionId ?? null,
+        note ?? null,
+        contributionDate,
+        now
+      );
+
+      // Update goal's currentAmount
+      const newAmount = goal.current_amount + amount;
+      const isCompleted = newAmount >= goal.target_amount;
+      goalQueries.update.run(
+        goal.name,
+        goal.target_amount,
+        newAmount,
+        goal.deadline,
+        isCompleted ? 1 : 0,
+        goal.recurring_amount,
+        goal.recurring_frequency,
+        goal.last_recurring_date,
+        req.params.goalId
+      );
+    });
+
+    const contribution = goalContributionQueries.getById.get(contributionId);
+    const updatedGoal = goalQueries.getById.get(req.params.goalId);
+    
+    res.status(201).json({
+      contribution: {
+        id: contribution!.id,
+        goalId: contribution!.goal_id,
+        amount: contribution!.amount,
+        type: contribution!.type,
+        transactionId: contribution!.transaction_id ?? undefined,
+        note: contribution!.note ?? undefined,
+        date: contribution!.date,
+        createdAt: contribution!.created_at,
+      },
+      goal: {
+        id: updatedGoal!.id,
+        name: updatedGoal!.name,
+        targetAmount: updatedGoal!.target_amount,
+        currentAmount: updatedGoal!.current_amount,
+        deadline: updatedGoal!.deadline || undefined,
+        isCompleted: updatedGoal!.is_completed === 1,
+        createdAt: updatedGoal!.created_at,
+        recurringAmount: updatedGoal!.recurring_amount ?? undefined,
+        recurringFrequency: updatedGoal!.recurring_frequency ?? undefined,
+        lastRecurringDate: updatedGoal!.last_recurring_date ?? undefined,
+      }
+    });
+  } catch (error) {
+    console.error('Error creating goal contribution:', error);
+    res.status(500).json({ error: 'Failed to create goal contribution' });
+  }
+});
+
+dataRouter.delete('/goal-contributions/:id', (req: Request, res: Response) => {
+  try {
+    // Get the contribution first to know how much to subtract
+    const contribution = goalContributionQueries.getById.get(req.params.id);
+    if (!contribution) {
+      return res.status(404).json({ error: 'Contribution not found' });
+    }
+
+    const goal = goalQueries.getById.get(contribution.goal_id);
+    if (!goal) {
+      return res.status(404).json({ error: 'Goal not found' });
+    }
+
+    runInTransaction(() => {
+      // Delete contribution
+      goalContributionQueries.delete.run(req.params.id);
+
+      // Update goal's currentAmount (subtract the contribution amount)
+      const newAmount = Math.max(0, goal.current_amount - contribution.amount);
+      goalQueries.update.run(
+        goal.name,
+        goal.target_amount,
+        newAmount,
+        goal.deadline,
+        newAmount >= goal.target_amount ? 1 : 0,
+        goal.recurring_amount,
+        goal.recurring_frequency,
+        goal.last_recurring_date,
+        goal.id
+      );
+    });
+
+    const updatedGoal = goalQueries.getById.get(contribution.goal_id);
+    res.json({
+      success: true,
+      goal: {
+        id: updatedGoal!.id,
+        name: updatedGoal!.name,
+        targetAmount: updatedGoal!.target_amount,
+        currentAmount: updatedGoal!.current_amount,
+        deadline: updatedGoal!.deadline || undefined,
+        isCompleted: updatedGoal!.is_completed === 1,
+        createdAt: updatedGoal!.created_at,
+        recurringAmount: updatedGoal!.recurring_amount ?? undefined,
+        recurringFrequency: updatedGoal!.recurring_frequency ?? undefined,
+        lastRecurringDate: updatedGoal!.last_recurring_date ?? undefined,
+      }
+    });
+  } catch (error) {
+    console.error('Error deleting goal contribution:', error);
+    res.status(500).json({ error: 'Failed to delete goal contribution' });
   }
 });
 

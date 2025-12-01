@@ -78,6 +78,21 @@ export interface Goal {
   deadline?: string;
   isCompleted: boolean;
   createdAt: string;
+  // Recurring contribution settings
+  recurringAmount?: number;
+  recurringFrequency?: 'weekly' | 'monthly';
+  lastRecurringDate?: string;
+}
+
+export interface GoalContribution {
+  id: string;
+  goalId: string;
+  amount: number;              // Positive = deposit, negative = withdrawal
+  type: 'manual' | 'transaction' | 'recurring';
+  transactionId?: string;      // If linked to a transaction
+  note?: string;
+  date: string;
+  createdAt: string;
 }
 
 export interface Settings {
@@ -126,6 +141,7 @@ export interface AppData {
   accounts: Account[];
   budgets: Budget[];
   goals: Goal[];
+  goalContributions: GoalContribution[];
   currencies: Currency[];
   settings: Settings;
   aiProviders: AIProvider[];
@@ -150,6 +166,8 @@ export type FinanceAction =
   | { type: 'ADD_GOAL'; payload: Goal }
   | { type: 'UPDATE_GOAL'; payload: Goal }
   | { type: 'DELETE_GOAL'; payload: string }
+  | { type: 'ADD_GOAL_CONTRIBUTION'; payload: GoalContribution }
+  | { type: 'DELETE_GOAL_CONTRIBUTION'; payload: string }
   | { type: 'ADD_AI_PROVIDER'; payload: AIProvider }
   | { type: 'UPDATE_AI_PROVIDER'; payload: AIProvider }
   | { type: 'DELETE_AI_PROVIDER'; payload: string }
